@@ -1,0 +1,2 @@
+# portal-kick HTTP server
+# no dependencies beyond stdlib
