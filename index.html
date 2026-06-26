@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>portal kick</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a0f;
+    color: #c8c8d0;
+    font-family: -apple-system, 'SF Mono', 'Courier New', monospace;
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 20px;
+    min-height: 100vh;
+  }
+  h1 {
+    font-size: 20px;
+    font-weight: 400;
+    color: #6f9fff;
+    margin-bottom: 4px;
+  }
+  .sub {
+    color: #666;
+    font-size: 12px;
+    margin-bottom: 20px;
+  }
+  #log {
+    background: #0d0d14;
+    border: 1px solid #1a1a28;
+    border-radius: 8px;
+    padding: 16px;
+    height: 50vh;
+    overflow-y: auto;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  #log .i { color: #888; }
+  #log .g { color: #5fdf7f; }
+  #log .w { color: #ffb347; }
+  #log .b { color: #ff5555; }
+  #log .s { color: #6f9fff; font-weight: 600; }
+  #log .bp { color: #5fdf7f; font-weight: 700; font-size: 14px; }
+  .btn {
+    display: inline-block;
+    background: #1a1a2e;
+    color: #6f9fff;
+    border: 1px solid #2a2a4e;
+    padding: 10px 20px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    margin: 6px 4px 0 0;
+    -webkit-tap-highlight-color: transparent;
+    font-family: inherit;
+  }
+  .btn:active { background: #2a2a4e; }
+  .btn.p { background: #2a4a8e; color: #fff; border-color: #3a5aae; }
+  .btn.g { background: #1a3a2e; color: #5fdf7f; border-color: #2a5a4e; }
+  .pill {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 11px;
+    background: #12121a;
+    border: 1px solid #1a1a28;
+  }
+  .pill.ok { border-color: #5fdf7f; color: #5fdf7f; }
+  .pill.no { border-color: #ff5555; color: #ff5555; }
+  #bar { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: #0a0a0f; }
+  ::-webkit-scrollbar-thumb { background: #1a1a28; border-radius: 2px; }
+  .tip-box {
+    background: #0d0d14;
+    border: 1px solid #1a1a28;
+    border-radius: 6px;
+    padding: 14px;
+    margin-top: 8px;
+    font-size: 12px;
+    line-height: 1.7;
+  }
+  .tip-box strong { color: #6f9fff; }
+</style>
+</head>
+<body>
+
+<h1>portal kick</h1>
+<div class="sub">browser-based captive portal bypass — works on iPhone</div>
+
+<div id="bar">
+  <span class="pill no" id="conn">no internet</span>
+  <span class="pill" id="gw">scanning...</span>
+</div>
+
+<div id="log">
+  <div class="i">portal kick loaded</div>
+  <div class="i">tap kick to start</div>
+</div>
+
+<div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:6px;">
+  <button class="btn p" id="btn-kick" onclick="kick()">kick the portal</button>
+  <button class="btn" id="btn-r" onclick="retry()" style="display:none;">retry</button>
+  <button class="btn g" id="btn-v" onclick="vpnTip()" style="display:none;">vpn trick</button>
+</div>
+
+<div id="tip-box" class="hidden tip-box"></div>
+
+<script>
+// --- logging ---
+const L = document.getElementById('log');
+function add(t, c='i') {
+  const d = document.createElement('div');
+  d.className = c;
+  d.textContent = t;
+  L.appendChild(d);
+  L.scrollTop = L.scrollHeight;
+}
+function clr() { L.innerHTML = ''; }
+
+// --- connectivity ---
+const URLS = [
+  'https://captive.apple.com/generate_204',
+  'https://www.gstatic.com/generate_204',
+  'http://captive.apple.com/generate_204',
+  'https://nmcheck.gnome.org/check_network_status.txt',
+];
+
+async function online() {
+  for (const u of URLS) {
+    try {
+      await fetch(u, { mode: 'no-cors', cache: 'no-store' });
+      return true;
+    } catch(_) {}
+  }
+  return false;
+}
+
+async function checkConn() {
+  const ok = await online();
+  const p = document.getElementById('conn');
+  p.className = ok ? 'pill ok' : 'pill no';
+  p.textContent = ok ? 'online' : 'behind portal';
+  return ok;
+}
+
+// --- gateway discovery ---
+async function findGW() {
+  return new Promise(r => {
+    const ips = new Set();
+    const t = setTimeout(() => { pc.close(); r(guessGW([...ips])); }, 3000);
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      pc.createDataChannel('p');
+      pc.createOffer().then(o => pc.setLocalDescription(o));
+      pc.onicecandidate = e => {
+        if (e.candidate) {
+          e.candidate.candidate.split(' ').forEach(p => {
+            if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(p)) ips.add(p);
+          });
+        }
+        if (!e.candidate) { clearTimeout(t); pc.close(); r(guessGW([...ips])); }
+      };
+    } catch(e) { clearTimeout(t); r(null); }
+  });
+}
+
+function guessGW(ips) {
+  for (const ip of ips) {
+    const p = ip.split('.');
+    for (const l of ['1','254']) {
+      const gw = `${p[0]}.${p[1]}.${p[2]}.${l}`;
+      if (gw !== ip) return gw;
+    }
+  }
+  for (const ip of ips) {
+    const p = ip.split('.');
+    return `${p[0]}.${p[1]}.${p[2]}.1`;
+  }
+  return null;
+}
+
+// --- probe helper ---
+async function probe(url, method='GET') {
+  try {
+    const r = await fetch(url, { method, mode: 'no-cors', cache: 'no-store' });
+    return true;
+  } catch(_) { return false; }
+}
+
+// --- techniques ---
+
+async function t1_whitelisted() {
+  add('── whitelisted hosts ──', 's');
+  const hosts = [
+    { h: 'captive.apple.com', p: '/generate_204' },
+    { h: 'captive.apple.com', p: '/success.html' },
+    { h: 'www.gstatic.com', p: '/generate_204' },
+    { h: 'connectivitycheck.gstatic.com', p: '/generate_204' },
+    { h: 'www.msftncsi.com', p: '/ncsi.txt' },
+  ];
+  let ok = false;
+  for (const h of hosts) {
+    if (await probe(`https://${h.h}${h.p}`) || await probe(`http://${h.h}${h.p}`)) {
+      add(`  ${h.h}${h.p} — reachable`, 'g');
+      ok = true;
+    }
+  }
+  return ok;
+}
+
+async function t2_bypassEndpoints(gw) {
+  add('── portal bypass endpoints ──', 's');
+  if (!gw) return false;
+  
+  const paths = [
+    '/guest', '/guest/s/', '/guest_login', '/guest_auth',
+    '/bypass', '/skip', '/free_access', '/trial',
+    '/accept', '/guest/accept', '/guest_s/default/',
+    '/hotspot/guest', '/free', '/status', '/success',
+    '/mac_auth', '/auth/mac',
+    '/generate_204', '/online', '/already_authenticated',
+  ];
+  
+  for (const p of paths) {
+    if (await probe(`http://${gw}${p}`)) {
+      add(`  ${gw}${p} — reachable`, 'g');
+      // try POST auto-accept
+      if (await probe(`http://${gw}${p}`, 'POST')) {
+        add(`  POST to ${p} — accepted`, 'g');
+      }
+    }
+  }
+
+  // auto-login with guest creds
+  const logins = [
+    { p: '/login', b: 'username=guest&password=guest' },
+    { p: '/auth/login', b: 'username=guest&password=guest' },
+    { p: '/guest/s/login', b: 'username=guest&password=guest&accept=1' },
+    { p: '/cgi-bin/login', b: 'user=guest&pass=guest' },
+    { p: '/goform/login', b: 'username=guest&password=guest' },
+  ];
+  for (const l of logins) {
+    if (await probe(`http://${gw}${l.p}`, 'POST')) {
+      add(`  auto-login ${l.p} — sent`, 'g');
+    }
+  }
+  return false;
+}
+
+async function t3_doh() {
+  add('── DNS over HTTPS ──', 's');
+  const dohs = [
+    { u: 'https://cloudflare-dns.com/dns-query', n: 'Cloudflare' },
+    { u: 'https://dns.google/dns-query', n: 'Google' },
+    { u: 'https://dns.quad9.net/dns-query', n: 'Quad9' },
+  ];
+  let wk = false;
+  for (const d of dohs) {
+    if (await probe(d.u)) {
+      add(`  ${d.n} DoH — works`, 'g');
+      wk = true;
+    }
+  }
+  if (wk) {
+    add('  DoH bypasses portal DNS hijack', 'g');
+    // try resolving a domain and hitting the IP directly
+    try {
+      const r = await fetch('https://cloudflare-dns.com/dns-query?name=example.com&type=A', {
+        headers: { 'Accept': 'application/dns-json' }
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.Answer) {
+          const ip = d.Answer[0].data;
+          add(`  resolved example.com -> ${ip}`, 'g');
+          if (await probe(`http://${ip}/`)) {
+            add(`  direct IP ${ip} — reachable!`, 'g');
+          }
+        }
+      }
+    } catch(_) {}
+  }
+  return wk;
+}
+
+async function t4_webrtc() {
+  add('── WebRTC recon ──', 's');
+  const ips = new Set();
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    pc.createDataChannel('r');
+    const o = await pc.createOffer();
+    await pc.setLocalDescription(o);
+    await new Promise(r => {
+      setTimeout(r, 2000);
+      pc.onicecandidate = e => {
+        if (e.candidate) {
+          e.candidate.candidate.split(' ').forEach(p => {
+            if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(p)) ips.add(p);
+          });
+        }
+        if (!e.candidate) r();
+      };
+    });
+    pc.close();
+  } catch(_) {}
+  if (ips.size) add(`  local IPs: ${[...ips].join(', ')}`, 'g');
+  return ips.size > 0;
+}
+
+async function t5_apple204(gw) {
+  add('── Apple 204 auth trick ──', 's');
+  if (!gw) return false;
+  
+  // Some portals respond to Apple captive check by whitelisting the device
+  // Try hitting the portal's auth check endpoint directly
+  const checks = ['/generate_204', '/check', '/auth/check', '/status'];
+  for (const c of checks) {
+    if (await probe(`http://${gw}${c}`)) {
+      add(`  auth check: ${gw}${c} — reachable`, 'g');
+    }
+  }
+  
+  // Try the "logout" trick — some portals allow unauthenticated access to /logout
+  // which kills old sessions, and then the next request gets a fresh unauthed session
+  const resets = ['/logout', '/logoff', '/disconnect'];
+  for (const r of resets) {
+    await probe(`http://${gw}${r}`);
+  }
+  
+  return false;
+}
+
+// --- main ---
+
+async function kick() {
+  const btn = document.getElementById('btn-kick');
+  btn.disabled = true;
+  btn.textContent = 'working...';
+  document.getElementById('btn-r').style.display = 'none';
+  document.getElementById('btn-v').style.display = 'none';
+  document.getElementById('tip-box').classList.add('hidden');
+  clr();
+
+  add('portal kick starting', 's');
+  
+  // 1 — check
+  const ok = await checkConn();
+  if (ok) {
+    add('already online, nothing to do', 'g');
+    btn.disabled = false;
+    btn.textContent = 'kick the portal';
+    return;
+  }
+  
+  // 2 — gateway
+  const gw = await findGW();
+  const gwEl = document.getElementById('gw');
+  if (gw) {
+    gwEl.textContent = `gw: ${gw}`;
+    add(`gateway: ${gw}`, 'g');
+  } else {
+    gwEl.textContent = 'no gateway found';
+    add('could not discover gateway', 'w');
+  }
+  add('');
+
+  // 3 — run techniques
+  await t1_whitelisted(); add('');
+  await t5_apple204(gw); add('');
+  await t2_bypassEndpoints(gw); add('');
+  await t3_doh(); add('');
+  await t4_webrtc(); add('');
+
+  // 4 — final check
+  add('── final check ──', 's');
+  const now = await checkConn();
+  add('');
+  
+  if (now) {
+    add('╔══════════════════════════╗', 'bp');
+    add('║   PORTAL BYPASSED!       ║', 'bp');
+    add('║   you should be online   ║', 'bp');
+    add('╚══════════════════════════╝', 'bp');
+    document.getElementById('btn-v').style.display = 'none';
+  } else {
+    add('still behind portal', 'w');
+    add('');
+    add('try these iPhone tricks:', 'w');
+    add('  1. Open Settings > WiFi > (i) > Configure DNS', 'i');
+    add('     > Manual > add 1.1.1.1 or 8.8.8.8', 'i');
+    add('  2. Install WireGuard/1.1.1.1 app before connecting', 'i');
+    add('     then join wifi + immediately connect VPN', 'i');
+    add('  3. Try portal\'s "guest access" or "free trial"', 'i');
+    add('  4. Open neverssl.com to trigger portal redirect', 'i');
+    document.getElementById('btn-v').style.display = 'inline-block';
+    document.getElementById('btn-r').style.display = 'inline-block';
+  }
+  
+  btn.disabled = false;
+  btn.textContent = 'kick the portal';
+}
+
+async function retry() {
+  clr();
+  add('retrying — focusing on DoH + guest bypass', 's');
+  const gw = await findGW();
+  await t3_doh();
+  add('');
+  await t2_bypassEndpoints(gw);
+  add('');
+  await t5_apple204(gw);
+  add('');
+  const ok = await checkConn();
+  if (ok) {
+    add('bypassed on retry!', 'g');
+    document.getElementById('conn').className = 'pill ok';
+    document.getElementById('conn').textContent = 'online';
+    document.getElementById('btn-v').style.display = 'none';
+    document.getElementById('btn-r').style.display = 'none';
+  }
+}
+
+function vpnTip() {
+  clr();
+  const box = document.getElementById('tip-box');
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <strong>VPN bypass for iPhone</strong><br><br>
+    Most portals don't intercept UDP/443 (QUIC) or UDP/51820 (WireGuard).<br><br>
+    <strong>Method:</strong><br>
+    1. Install <strong>Cloudflare WARP</strong> (1.1.1.1) or <strong>WireGuard</strong> app<br>
+    2. Install it <em>before</em> connecting to the public wifi<br>
+    3. Connect to the wifi<br>
+    4. Immediately open the VPN app and connect<br><br>
+    If the VPN tunnel establishes before the portal fully intercepts you,<br>
+    all traffic routes through it — bypassing the portal entirely.<br><br>
+    <strong>Why it works:</strong> Portal intercepts TCP/80 and TCP/443.<br>
+    WireGuard uses UDP/51820. WARP uses UDP/443.<br>
+    These ports are usually passed through without inspection.
+  `;
+}
+
+// --- auto check ---
+setTimeout(async () => {
+  const ok = await checkConn();
+  if (!ok) add('behind portal — tap kick to bypass', 'w');
+  else add('you have internet', 'g');
+}, 1500);
+</script>
+</body>
+</html>
